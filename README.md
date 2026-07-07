@@ -1,109 +1,162 @@
-# Kubernetes Setup on AWS EC2 (KIND)
+# Kubernetes Setup on AWS EC2 with KIND
 
-Setup guide taken directly from the document: **Setup One EC2 Instance → Install KIND → Install kubectl**
+## 📌 Project Overview
+This project demonstrates how to set up a local Kubernetes cluster using **KIND (Kubernetes IN Docker)** on an **AWS EC2 instance**, and deploy a sample **Nginx application** with scaling, rolling updates, and rollback.
 
-## Repo Structure
+## 🛠️ Tech Stack
+- AWS EC2 (Ubuntu 22.04)
+- Docker
+- Kubernetes (kubectl)
+- KIND
 
-```
-kind-k8s-setup/
-├── README.md
-├── config.yml              # KIND cluster config
-└── scripts/
-    ├── 01-update-ubuntu.sh
-    ├── 02-install-docker.sh
-    ├── 03-install-kind.sh
-    ├── 04-create-cluster.sh
-    ├── 05-verify-cluster.sh
-    └── 06-install-kubectl.sh
-```
+## 📂 Files
+- `config.yml` → KIND cluster configuration (1 control-plane + 3 worker nodes)
+- `deployment.yaml` → Nginx Deployment with 3 replicas
+- `service.yaml` → NodePort Service to expose the app
 
-## 6. Setup One EC2 Instance (Ubuntu OS)
+## 🚀 Setup Steps
 
-### Step 1: Launch EC2 Instance
-- Select **Ubuntu 22.04 LTS** as AMI.
-- Instance type: **t2.medium** (or as required).
-- Configure security group:
-  - Allow SSH (port 22)
-  - Optional: HTTP (port 80), HTTPS (port 443)
-
-### Step 2: Connect via SSH
+### 1. Install Docker
 ```bash
-ssh -i path/to/key.pem ubuntu@<EC2_PUBLIC_IP>
-```
-
-### Step 3: Update Ubuntu
-```bash
-sudo apt update && sudo apt upgrade -y
-```
-
-### Step 4: Install Docker (Required for KIND)
-```bash
-sudo apt update && sudo apt upgrade -y
+sudo apt update
 sudo apt install -y docker.io
-sudo systemctl start docker
 sudo systemctl enable docker
+sudo systemctl start docker
 sudo usermod -aG docker $USER
+newgrp docker
+docker --version
 ```
 
-## 7. Install KIND (Kubernetes IN Docker) Cluster
-
-**Prerequisites:**
-- Docker installed on the machine.
-- Minimum you require t2.medium instance type
-
-### Step 1: Install KIND
-```bash
-# Download latest Kind binary
-curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.23.0/kind-linux-amd64
-
-# Make it executable
-chmod +x ./kind
-
-# Move to PATH
-sudo mv ./kind /usr/local/bin/kind
-
-# Verify installation
-kind --version
-```
-
-**Kind config.yml with:**
-- 1 control-plane node (with Docker image)
-- 3 worker nodes (with Docker image)
-- Port mappings for 80 and 443 (TCP)
-
-See [`config.yml`](./config.yml)
-
-✅ Notes:
-- `kindest/node:v1.28.0` → Official Kind Docker image (you can replace version if needed).
-- `extraPortMappings` → Exposes ports from the control-plane container to your host machine (useful for Ingress or apps running on 80/443).
-- Only the control-plane usually needs port mappings, since it acts as the entry point.
-
-### Step 2: Create a Cluster
-```bash
-kind create cluster --name devops-cluster --config=config.yml
-```
-
-### Step 3: Verify Cluster
-```bash
-kubectl cluster-info --context kind-devops-cluster
-kubectl get nodes
-```
-
-### Step 4: Install kubectl (Kubernetes CLI)
+### 2. Install kubectl
 ```bash
 curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
 chmod +x kubectl
-sudo mv kubectl /usr/local/bin/
+sudo mv kubectl /usr/local/bin/kubectl
 kubectl version --client
 ```
 
-## kubectl (as explained in the document)
+### 3. Install KIND
+```bash
+curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.21.0/kind-linux-amd64
+chmod +x ./kind
+sudo mv ./kind /usr/local/bin/kind
+kind version
+```
 
-- **Definition**: kubectl is the command-line tool used to interact with a Kubernetes cluster.
-- **Purpose**: It allows you to deploy applications, inspect and manage cluster resources, and view logs.
-- **Examples**:
-  - `kubectl get pods` → Lists all running pods.
-  - `kubectl apply -f deployment.yaml` → Deploys resources from a YAML file.
-  - `kubectl logs <pod-name>` → Shows logs of a specific pod.
+### 4. Create Cluster
+```bash
+kind create cluster --name nginx-cluster --config config.yml
+kubectl cluster-info --context kind-nginx-cluster
+kubectl get nodes
+```
 
-In short, kubectl is the interface between you and the Kubernetes API server.
+### 5. Deploy Application
+```bash
+kubectl apply -f deployment.yaml
+kubectl get deployments
+kubectl get pods
+```
+
+### 6. Expose as Service
+```bash
+kubectl apply -f service.yaml
+kubectl get svc
+```
+
+### 7. Access Application
+```bash
+kubectl port-forward --address 0.0.0.0 svc/hello-service 8080:80
+```
+Open in browser: `http://<EC2_PUBLIC_IP>:8080`
+
+### 8. Scale Application
+```bash
+kubectl scale deployment hello-deployment --replicas=5
+kubectl get pods
+```
+
+### 9. Rolling Update & Rollback
+```bash
+kubectl set image deployment/hello-deployment hello-container=nginx:alpine
+kubectl rollout status deployment/hello-deployment
+kubectl rollout undo deployment/hello-deployment
+```
+
+### 10. Delete Cluster (if needed)
+```bash
+kind delete cluster --name nginx-cluster
+docker system prune -af --volumes
+```
+
+## 📄 Configuration Files
+
+### config.yml
+```yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  image: kindest/node:v1.28.0
+  extraPortMappings:
+  - containerPort: 80
+    hostPort: 80
+    protocol: TCP
+  - containerPort: 443
+    hostPort: 443
+    protocol: TCP
+- role: worker
+  image: kindest/node:v1.28.0
+- role: worker
+  image: kindest/node:v1.28.0
+- role: worker
+  image: kindest/node:v1.28.0
+```
+
+### deployment.yaml
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-deployment
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: hello-app
+  template:
+    metadata:
+      labels:
+        app: hello-app
+    spec:
+      containers:
+      - name: hello-container
+        image: nginx:latest
+        ports:
+        - containerPort: 80
+```
+
+### service.yaml
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-service
+spec:
+  selector:
+    app: hello-app
+  type: NodePort
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 80
+    nodePort: 30007
+```
+
+## 📖 Key Concepts
+- **Pod** → Smallest deployable unit running one or more containers
+- **Deployment** → Manages pod replicas, ensures desired state, handles updates/rollbacks
+- **Service** → Provides a stable IP/DNS to access pods
+- **NodePort** → Exposes the service outside the cluster on a fixed port
+
+## ✅ Outcome
+A fully functional local Kubernetes environment ready to deploy, scale, and manage containerized applications, simulating a real startup DevOps workflow.
